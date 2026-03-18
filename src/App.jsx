@@ -33,9 +33,6 @@ const SYSTEM_PROMPT = `You are an expert technical resume analyzer. Analyze the 
     "education": <0-10>,
     "projects": <0-10>
   },
-  "timeline": [
-    {"year": "<year>", "role": "<role>", "company": "<company>", "duration": "<duration>"}
-  ],
   "topSkills": ["<skill1>","<skill2>","<skill3>","<skill4>","<skill5>","<skill6>"],
   "quickTips": ["<tip1>","<tip2>","<tip3>"],
   "atsRecommendations": [
@@ -48,7 +45,11 @@ const SYSTEM_PROMPT = `You are an expert technical resume analyzer. Analyze the 
     }
   ]
 }
-Important: atsRecommendations must be an array of actionable fixes. If atsScore is 100, return an empty array. Otherwise return enough fixes that their impact points sum roughly to (100 - atsScore). Each fix must be specific and actionable.`;
+Important rules:
+- Base your analysis only on information actually present in the resume and optional job description.
+- Do not invent experience, dates, projects, certifications, or skills that are not clearly present.
+- Score strictly and consistently. Strong resumes should earn high scores only when supported by clear evidence.
+- atsRecommendations must be an array of actionable fixes. If atsScore is 100, return an empty array. Otherwise return enough fixes that their impact points sum roughly to (100 - atsScore). Each fix must be specific and actionable.`;
 
 // ─── COLORS ──────────────────────────────────────────────────────────────────
 const C = {
@@ -283,6 +284,85 @@ function extractJsonObject(rawText) {
   return JSON.parse(match[0]);
 }
 
+function clamp(value, min, max, fallback) {
+  const num = Number(value);
+
+  if (!Number.isFinite(num)) {
+    return fallback;
+  }
+
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function asArray(value, limit) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((item) => String(item ?? "").trim())
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
+function normalizeRecommendations(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((item) => ({
+      category: String(item?.category ?? "General").trim() || "General",
+      issue: String(item?.issue ?? "").trim(),
+      fix: String(item?.fix ?? "").trim(),
+      priority: ["High", "Medium", "Low"].includes(item?.priority) ? item.priority : "Medium",
+      impact: clamp(item?.impact, 1, 20, 5),
+    }))
+    .filter((item) => item.issue && item.fix);
+}
+
+function normalizeResult(result) {
+  const score = clamp(result?.score, 0, 100, 0);
+  const atsScore = clamp(result?.atsScore, 0, 100, 0);
+  const hasJobMatch = result?.jobMatchScore !== null && result?.jobMatchScore !== undefined && result?.jobMatchScore !== "";
+
+  return {
+    name: String(result?.name ?? "Candidate").trim() || "Candidate",
+    title: String(result?.title ?? "Resume Analysis").trim() || "Resume Analysis",
+    score,
+    grade: String(result?.grade ?? "C").trim() || "C",
+    atsScore,
+    jobMatchScore: hasJobMatch ? clamp(result?.jobMatchScore, 0, 100, 0) : null,
+    summary: String(result?.summary ?? "No summary returned.").trim() || "No summary returned.",
+    strengths: asArray(result?.strengths, 6),
+    improvements: asArray(result?.improvements, 6),
+    keywordsFound: asArray(result?.keywordsFound, 12),
+    missingKeywords: asArray(result?.missingKeywords, 12),
+    experienceLevel: String(result?.experienceLevel ?? "Not specified").trim() || "Not specified",
+    yearsExperience: clamp(result?.yearsExperience, 0, 50, 0),
+    recommendedRoles: asArray(result?.recommendedRoles, 6),
+    skillRadar: {
+      technical: clamp(result?.skillRadar?.technical, 0, 10, 0),
+      communication: clamp(result?.skillRadar?.communication, 0, 10, 0),
+      leadership: clamp(result?.skillRadar?.leadership, 0, 10, 0),
+      projects: clamp(result?.skillRadar?.projects, 0, 10, 0),
+      education: clamp(result?.skillRadar?.education, 0, 10, 0),
+      impact: clamp(result?.skillRadar?.impact, 0, 10, 0),
+    },
+    sections: {
+      contact: clamp(result?.sections?.contact, 0, 10, 0),
+      summary: clamp(result?.sections?.summary, 0, 10, 0),
+      experience: clamp(result?.sections?.experience, 0, 10, 0),
+      skills: clamp(result?.sections?.skills, 0, 10, 0),
+      education: clamp(result?.sections?.education, 0, 10, 0),
+      projects: clamp(result?.sections?.projects, 0, 10, 0),
+    },
+    topSkills: asArray(result?.topSkills, 10),
+    quickTips: asArray(result?.quickTips, 6),
+    atsRecommendations: atsScore === 100 ? [] : normalizeRecommendations(result?.atsRecommendations),
+  };
+}
+
 // ─── RESULTS PAGE ─────────────────────────────────────────────────────────────
 function ResultsPage({ result, onBack }) {
   const [activeTab, setActiveTab] = useState("overview");
@@ -293,7 +373,6 @@ function ResultsPage({ result, onBack }) {
     { id: "skills", label: "Skills Radar", icon: "◎" },
     { id: "keywords", label: "Keywords", icon: "⌘" },
     { id: "sections", label: "Sections", icon: "▤" },
-    { id: "timeline", label: "Timeline", icon: "⊕" },
     { id: "tips", label: "Quick Tips", icon: "✦" },
   ];
 
@@ -530,36 +609,6 @@ function ResultsPage({ result, onBack }) {
             </div>
           )}
 
-          {/* TIMELINE */}
-          {activeTab === "timeline" && (
-            <div style={{ animation: "fadein 0.4s ease" }}>
-              <div style={{ fontSize: 11, color: C.muted, letterSpacing: "1.5px", fontFamily: "monospace", marginBottom: 20 }}>CAREER TIMELINE</div>
-              {result.timeline && result.timeline.length > 0 ? (
-                <div style={{ position: "relative", paddingLeft: 32 }}>
-                  <div style={{ position: "absolute", left: 10, top: 0, bottom: 0, width: 2, background: "linear-gradient(180deg,#6c63ff,#00d4aa,transparent)" }} />
-                  {result.timeline.map((item, i) => (
-                    <div key={i} style={{ position: "relative", marginBottom: 18 }}>
-                      <div style={{ position: "absolute", left: -26, top: 14, width: 14, height: 14, borderRadius: "50%", background: i === 0 ? C.v : "rgba(108,99,255,0.35)", border: `2px solid ${C.v}`, boxShadow: i === 0 ? `0 0 10px ${C.v}80` : "none" }} />
-                      <div style={{ padding: "14px 18px", borderRadius: 12, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 4 }}>
-                          <div style={{ fontSize: 14, fontWeight: 600, color: C.text }}>{item.role}</div>
-                          <span style={{ fontSize: 11, color: C.muted, fontFamily: "monospace", background: "rgba(108,99,255,0.1)", padding: "2px 8px", borderRadius: 50 }}>{item.year}</span>
-                        </div>
-                        <div style={{ fontSize: 13, color: C.g }}>{item.company}</div>
-                        {item.duration && <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>{item.duration}</div>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div style={{ textAlign: "center", padding: 40, color: C.muted }}>
-                  <div style={{ fontSize: 32, marginBottom: 10 }}>📭</div>
-                  <div>No timeline data found — add dates to your experience section.</div>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* QUICK TIPS */}
           {activeTab === "tips" && (
             <div style={{ animation: "fadein 0.4s ease" }}>
@@ -671,10 +720,23 @@ function HomePage({ onResult }) {
     setLoading(true);
 
     try {
-      const jd = jobDesc.trim() ? `\n\nJOB DESCRIPTION:\n${jobDesc}` : "";
-      const content = resumeText.trim()
-        ? `Analyze this resume:\n${resumeText}${jd}`
-        : `Analyze this resume PDF (base64):\n${pdfBase64}${jd}`;
+      const instructionText = jobDesc.trim()
+        ? `Analyze the attached resume against this job description:\n${jobDesc}`
+        : "Analyze the attached resume.";
+
+      const parts = [{ text: SYSTEM_PROMPT }];
+
+      if (resumeText.trim()) {
+        parts.push({ text: `${instructionText}\n\nRESUME TEXT:\n${resumeText}` });
+      } else {
+        parts.push({ text: instructionText });
+        parts.push({
+          inlineData: {
+            mimeType: "application/pdf",
+            data: pdfBase64,
+          },
+        });
+      }
 
       const res = await fetch(GEMINI_API_URL, {
           method: "POST",
@@ -685,13 +747,12 @@ function HomePage({ onResult }) {
           body: JSON.stringify({
             contents: [
               {
-                parts: [
-                  {
-                    text: `${SYSTEM_PROMPT}\n\n${content}`,
-                  },
-                ],
+                parts,
               },
             ],
+            generationConfig: {
+              responseMimeType: "application/json",
+            },
           }),
         });
 
@@ -703,7 +764,7 @@ function HomePage({ onResult }) {
       }
 
       const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-      const parsed = extractJsonObject(raw);
+      const parsed = normalizeResult(extractJsonObject(raw));
 
       onResult(parsed);
     } catch (e) {
@@ -756,7 +817,7 @@ function HomePage({ onResult }) {
 
           {/* Feature pills */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginBottom: 0 }}>
-            {[["⚡","ATS Score & Fixes"],["🎯","Job Match Analysis"],["📊","Skills Radar"],["🗂️","Section Scores"],["📅","Career Timeline"],["💡","Quick Tips"]].map(([icon,label]) => (
+            {[["⚡","ATS Score & Fixes"],["🎯","Job Match Analysis"],["📊","Skills Radar"],["🗂️","Section Scores"],["💡","Quick Tips"]].map(([icon,label]) => (
               <div key={label} style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 50, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)", fontSize: 13, color: C.muted }}>
                 <span>{icon}</span><span>{label}</span>
               </div>
