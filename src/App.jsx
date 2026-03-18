@@ -406,9 +406,9 @@ function ResultsPage({ result, onBack }) {
             <div style={{ fontSize: 13, color: C.muted }}>{result.name}</div>
             <div style={{ width: 6, height: 6, borderRadius: "50%", background: gradeColor(result.grade) }} />
             <div style={{ fontSize: 14, fontWeight: 700, color: gradeColor(result.grade) }}>Grade {result.grade}</div>
-            <button onClick={() => window.print()} style={{ background: "rgba(108,99,255,0.15)", border: "1px solid rgba(108,99,255,0.3)", color: C.v, padding: "7px 16px", borderRadius: 50, fontSize: 12, cursor: "pointer", fontFamily: "'DM Sans',sans-serif", fontWeight: 600 }}>
+            {/* <button onClick={() => window.print()} style={{ background: "rgba(108,99,255,0.15)", border: "1px solid rgba(108,99,255,0.3)", color: C.v, padding: "7px 16px", borderRadius: 50, fontSize: 12, cursor: "pointer", fontFamily: "'DM Sans',sans-serif", fontWeight: 600 }}>
               ⬇ Export PDF
-            </button>
+            </button> */}
           </div>
         </div>
       </div>
